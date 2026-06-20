@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CQRS E-commerce</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .section { margin-bottom: 30px; border: 1px solid #ddd; padding: 15px; border-radius: 8px; }
+    button { padding: 10px 16px; margin: 5px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; }
+    button:hover { background: #0056b3; }
+    input, select { margin: 5px; padding: 8px; border-radius: 4px; }
+    #ordersList { margin-top: 15px; }
+  </style>
+</head>
+<body>
+  <h1>🛒 CQRS Order Management Demo (Eventual Consistency)</h1>
+  
+  <div class="section">
+    <h2>1. Place New Order (Command Side)</h2>
+    <input id="customerId" placeholder="Customer ID" value="cust-123">
+    <button onclick="placeOrder()">Place Sample Order</button>
+  </div>
+
+  <div class="section">
+    <h2>2. Seed Sample Data</h2>
+    <button onclick="seedSampleData()">Seed 3 Customers + Orders</button>
+    <p><small>This triggers multiple commands → events → read model updates</small></p>
+  </div>
+
+  <div class="section">
+    <h2>3. My Orders (Query Side)</h2>
+    <input id="queryCustomerId" placeholder="Customer ID" value="cust-123">
+    <button onclick="fetchOrders()">Fetch Orders</button>
+    <div id="ordersList"></div>
+  </div>
+
+  <script>
+    const CMD_URL = 'http://localhost:3001';
+    const QRY_URL = 'http://localhost:3002';
+
+    async function placeOrder() {
+      const customerId = document.getElementById('customerId').value;
+      const items = [
+        { productId: 'prod-1', quantity: 2, price: 29.99 },
+        { productId: 'prod-2', quantity: 1, price: 49.99 }
+      ];
+
+      const res = await fetch(`${CMD_URL}/commands/place-order`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId, items })
+      });
+      const data = await res.json();
+      alert(`✅ Order placed! ID: ${data.orderId}\n\nCheck "My Orders" in a few seconds (Eventual Consistency)`);
+    }
+
+    async function seedSampleData() {
+      for (let i = 0; i < 3; i++) {
+        const customerId = `cust-${100 + i}`;
+        const items = [{ productId: 'prod-1', quantity: 1, price: 29.99 }];
+        await fetch(`${CMD_URL}/commands/place-order`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customerId, items })
+        });
+      }
+      alert('Sample data seeded!\n\nWait 3–8 seconds then click "Fetch Orders" to see Eventual Consistency in action.');
+      fetchOrders();
+    }
+
+    async function fetchOrders() {
+      const customerId = document.getElementById('queryCustomerId').value;
+      const res = await fetch(`${QRY_URL}/queries/customer/${customerId}/orders`);
+      const orders = await res.json();
+      
+      let html = '<h3>Orders (from Read Model):</h3>';
+      if (orders.length === 0) {
+        html += '<p>No orders yet. Try placing one and waiting a few seconds.</p>';
+      } else {
+        orders.forEach(o => {
+          html += `<p><strong>Order ${o.orderId}</strong> — ${o.status} — Total: $${o.total} — ${new Date(o.createdAt).toLocaleString()}</p>`;
+        });
+      }
+      document.getElementById('ordersList').innerHTML = html;
+    }
+
+    // Auto-refresh queries every 5 seconds
+    setInterval(fetchOrders, 5000);
+  </script>
+</body>
+</html>
