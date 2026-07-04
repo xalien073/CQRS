@@ -1,75 +1,128 @@
-version: '3.8'
+name: nebulynx
 
 services:
+  # --- Infrastructure ---------------------------------------------------------
   rabbitmq:
     image: rabbitmq:3-management
     ports:
       - "5672:5672"
       - "15672:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-nebulynx}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-nebulynx_dev_pw}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
-      timeout: 20s
+      timeout: 15s
       retries: 20
-      start_period: 60s
+      start_period: 40s
     restart: unless-stopped
+    networks: [nebulynx-net]
 
-  write-db:
-    image: busybox:latest
-    command: tail -f /dev/null
-    volumes:
-      - ./data/write:/data
-
-  read-db:
+  mongodb:
     image: mongo:7
     ports:
       - "27017:27017"
-    environment:
-      MONGO_INITDB_DATABASE: orders_read
     volumes:
       - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
     restart: unless-stopped
+    networks: [nebulynx-net]
 
-  command-service:
-    build: ./command-service
+  # BusyBox one-shot: initialise the SQLite volume directory + permissions.
+  busybox-production-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'production SQLite volume ready'"
+    volumes:
+      - ./data/production:/data
+    networks: [nebulynx-net]
+
+  # --- Write side -------------------------------------------------------------
+  production-command:
+    build:
+      context: .
+      dockerfile: services/production-command/Dockerfile
     ports:
       - "3001:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/production.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    volumes:
+      - ./data/production:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
-    environment:
-      - DB_PATH=/data/orders.db
-      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
-    volumes:
-      - ./data/write:/data
+      busybox-production-init:
+        condition: service_completed_successfully
     restart: unless-stopped
+    networks: [nebulynx-net]
 
-  query-service:
-    build: ./query-service
+  # --- Projection (RabbitMQ -> MongoDB) ---------------------------------------
+  projection-service:
+    build:
+      context: .
+      dockerfile: services/projection-service/Dockerfile
+    ports:
+      - "3003:3000"
+    environment:
+      - PORT=3000
+      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_DB=nebulynx_read
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
+  # --- Read side --------------------------------------------------------------
+  query-api:
+    build:
+      context: .
+      dockerfile: services/query-api/Dockerfile
     ports:
       - "3002:3000"
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
     environment:
-      - MONGO_URI=mongodb://read-db:27017/orders_read
-      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+      - PORT=3000
+      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_DB=nebulynx_read
+    depends_on:
+      mongodb:
+        condition: service_healthy
     restart: unless-stopped
+    networks: [nebulynx-net]
 
-  frontend:
-    build: ./frontend
+  # --- Web SPA (Next.js) ------------------------------------------------------
+  web:
+    build:
+      context: ./web
     ports:
       - "3000:3000"
+    environment:
+      - PORT=3000
+      # Server-side proxy targets (internal docker DNS); browser only ever calls the web origin.
+      - COMMAND_URL=http://production-command:3000
+      - QUERY_URL=http://query-api:3000
     depends_on:
-      - command-service
-      - query-service
+      - production-command
+      - query-api
     restart: unless-stopped
+    networks: [nebulynx-net]
 
 volumes:
   rabbitmq_data:
   mongodb_data:
+
+networks:
+  nebulynx-net:
+    driver: bridge

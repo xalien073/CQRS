@@ -1,0 +1,15 @@
+{
+  "name": "nebulynx-query-api",
+  "version": "1.0.0",
+  "description": "NEBULYNX query API (read models only — MongoDB)",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "mongodb": "^6.8.0",
+    "winston": "^3.10.0"
+  }
+}
