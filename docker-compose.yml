@@ -268,6 +268,41 @@ services:
     restart: unless-stopped
     networks: [nebulynx-net]
 
+  # One-shot demo-data hydration THROUGH the command APIs (idempotent, exits when done).
+  seed-service:
+    build:
+      context: ./services/seed-service
+    environment:
+      - CATALOG_URL=http://catalog-command:3000
+      - PRODUCTION_URL=http://production-command:3000
+      - LOCALIZATION_URL=http://localization-command:3000
+      - RIGHTS_URL=http://rights-command:3000
+      - RELEASE_URL=http://release-process-manager:3000
+      - QUERY_URL=http://query-api:3000
+    depends_on:
+      - catalog-command
+      - production-command
+      - localization-command
+      - rights-command
+      - release-process-manager
+      - query-api
+    restart: "no"
+    networks: [nebulynx-net]
+
+  # Consumer portal (read side only — talks exclusively to the Query API).
+  insights-web:
+    build:
+      context: ./webapps/insights
+    ports:
+      - "3100:3000"
+    environment:
+      - PORT=3000
+      - QUERY_URL=http://query-api:3000
+    depends_on:
+      - query-api
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
 volumes:
   rabbitmq_data:
   mongodb_data:

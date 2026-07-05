@@ -1,0 +1,10 @@
+{
+  "name": "nebulynx-seed-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-shot demo-data hydration through the NEBULYNX command APIs.",
+  "main": "seed.js",
+  "scripts": {
+    "start": "node seed.js"
+  }
+}

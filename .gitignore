@@ -1,8 +1,7 @@
 node_modules/
 .env
-data/production/*.db
-data/production/*.db-*
 web/.next/
+webapps/*/.next/
 npm-debug.log*
 CLAUDE.md
 .claude/
