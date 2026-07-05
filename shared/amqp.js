@@ -2,7 +2,7 @@
 // Reused by every service so infra-startup ordering never crashes a container.
 
 const amqp = require('amqplib');
-const { EXCHANGE, PROJECTION_QUEUE, PROJECTION_BINDING } = require('./topology');
+const { EXCHANGES, QUEUES } = require('./topology');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,11 +29,22 @@ async function connectWithRetry(url, logger, { maxDelayMs = 15000 } = {}) {
   }
 }
 
-/** Declare the durable topic exchange, projection queue and binding (idempotent). */
-async function assertBaseTopology(channel) {
-  await channel.assertExchange(EXCHANGE, 'topic', { durable: true });
-  await channel.assertQueue(PROJECTION_QUEUE, { durable: true });
-  await channel.bindQueue(PROJECTION_QUEUE, EXCHANGE, PROJECTION_BINDING);
+/**
+ * Declare the full NEBULYNX topology (idempotent). Every service calls this on
+ * channel creation so topology exists regardless of container start order.
+ */
+async function assertTopology(channel) {
+  await channel.assertExchange(EXCHANGES.events, 'topic', { durable: true });
+  await channel.assertExchange(EXCHANGES.commands, 'topic', { durable: true });
+  for (const q of Object.values(QUEUES)) {
+    await channel.assertQueue(q.name, { durable: true });
+    for (const binding of q.bindings) {
+      await channel.bindQueue(q.name, q.exchange, binding);
+    }
+  }
 }
 
-module.exports = { connectWithRetry, assertBaseTopology, sleep };
+// Back-compat alias (phase-1 modules call assertBaseTopology).
+const assertBaseTopology = assertTopology;
+
+module.exports = { connectWithRetry, assertTopology, assertBaseTopology, sleep };

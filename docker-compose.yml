@@ -36,15 +36,70 @@ services:
     restart: unless-stopped
     networks: [nebulynx-net]
 
-  # BusyBox one-shot: initialise the SQLite volume directory + permissions.
+  # BusyBox one-shots: initialise the SQLite volume directories + permissions.
   busybox-production-init:
     image: busybox:latest
     command: sh -c "mkdir -p /data && chmod 777 /data && echo 'production SQLite volume ready'"
     volumes:
-      - ./data/production:/data
+      - production_data:/data
+    networks: [nebulynx-net]
+
+  busybox-catalog-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'catalog SQLite volume ready'"
+    volumes:
+      - catalog_data:/data
+    networks: [nebulynx-net]
+
+  busybox-localization-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'localization SQLite volume ready'"
+    volumes:
+      - localization_data:/data
+    networks: [nebulynx-net]
+
+  busybox-rights-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'rights SQLite volume ready'"
+    volumes:
+      - rights_data:/data
+    networks: [nebulynx-net]
+
+  busybox-release-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'release SQLite volume ready'"
+    volumes:
+      - release_data:/data
+    networks: [nebulynx-net]
+
+  busybox-archive-init:
+    image: busybox:latest
+    command: sh -c "mkdir -p /data && chmod 777 /data && echo 'archive SQLite volume ready'"
+    volumes:
+      - archive_data:/data
     networks: [nebulynx-net]
 
   # --- Write side -------------------------------------------------------------
+  catalog-command:
+    build:
+      context: .
+      dockerfile: services/catalog-command/Dockerfile
+    ports:
+      - "3011:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/catalog.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    volumes:
+      - catalog_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      busybox-catalog-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
   production-command:
     build:
       context: .
@@ -56,11 +111,93 @@ services:
       - DB_PATH=/data/production.db
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
     volumes:
-      - ./data/production:/data
+      - production_data:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
       busybox-production-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
+  localization-command:
+    build:
+      context: .
+      dockerfile: services/localization-command/Dockerfile
+    ports:
+      - "3012:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/localization.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    volumes:
+      - localization_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      busybox-localization-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
+  rights-command:
+    build:
+      context: .
+      dockerfile: services/rights-command/Dockerfile
+    ports:
+      - "3013:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/rights.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    volumes:
+      - rights_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      busybox-rights-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
+  release-process-manager:
+    build:
+      context: .
+      dockerfile: services/release-process-manager/Dockerfile
+    ports:
+      - "3014:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/release.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+      - SAGA_TIMEOUT_SECONDS=${SAGA_TIMEOUT_SECONDS:-120}
+    volumes:
+      - release_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      busybox-release-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [nebulynx-net]
+
+  # --- Event archive (replayable journal) --------------------------------------
+  event-archive-service:
+    build:
+      context: .
+      dockerfile: services/event-archive-service/Dockerfile
+    ports:
+      - "3015:3000"
+    environment:
+      - PORT=3000
+      - DB_PATH=/data/archive.db
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+    volumes:
+      - archive_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      busybox-archive-init:
         condition: service_completed_successfully
     restart: unless-stopped
     networks: [nebulynx-net]
@@ -77,6 +214,7 @@ services:
       - MONGO_URI=mongodb://mongodb:27017
       - MONGO_DB=nebulynx_read
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-nebulynx}:${RABBITMQ_PASS:-nebulynx_dev_pw}@rabbitmq:5672
+      - ARCHIVE_URL=http://event-archive-service:3000
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -102,19 +240,30 @@ services:
     restart: unless-stopped
     networks: [nebulynx-net]
 
-  # --- Web SPA (Next.js) ------------------------------------------------------
-  web:
+  # --- Web apps (Next.js) -------------------------------------------------------
+  # Producer console (write side). Browser only ever calls the web origin; route
+  # handlers proxy server-side to the internal services.
+  studio-web:
     build:
-      context: ./web
+      context: ./webapps/studio
     ports:
       - "3000:3000"
     environment:
       - PORT=3000
-      # Server-side proxy targets (internal docker DNS); browser only ever calls the web origin.
-      - COMMAND_URL=http://production-command:3000
+      - CATALOG_URL=http://catalog-command:3000
+      - PRODUCTION_URL=http://production-command:3000
+      - LOCALIZATION_URL=http://localization-command:3000
+      - RIGHTS_URL=http://rights-command:3000
+      - RELEASE_URL=http://release-process-manager:3000
       - QUERY_URL=http://query-api:3000
+      - PROJECTION_URL=http://projection-service:3000
+      - ARCHIVE_URL=http://event-archive-service:3000
     depends_on:
+      - catalog-command
       - production-command
+      - localization-command
+      - rights-command
+      - release-process-manager
       - query-api
     restart: unless-stopped
     networks: [nebulynx-net]
@@ -122,6 +271,12 @@ services:
 volumes:
   rabbitmq_data:
   mongodb_data:
+  catalog_data:
+  production_data:
+  localization_data:
+  rights_data:
+  release_data:
+  archive_data:
 
 networks:
   nebulynx-net:

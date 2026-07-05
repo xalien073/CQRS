@@ -1,0 +1,17 @@
+{
+  "name": "nebulynx-localization-command",
+  "version": "1.0.0",
+  "description": "NEBULYNX Localization Management command service (write model + transactional outbox)",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.3",
+    "better-sqlite3": "^11.3.0",
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "uuid": "^9.0.1",
+    "winston": "^3.10.0"
+  }
+}
